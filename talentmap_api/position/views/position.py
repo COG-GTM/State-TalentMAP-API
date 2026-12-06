@@ -60,6 +60,18 @@ class PositionListView(FieldLimitableSerializerMixin,
         queryset = self.serializer_class.prefetch_model(Position, queryset)	
         return queryset
 
+    def paginate_queryset(self, queryset):
+        page = super().paginate_queryset(queryset)
+        if page is not None and self.action == "list":
+            # Batch the two per-row queries Position.can_accept_new_bids runs for each serialized availability
+            position_ids = [p.id for p in page if p.latest_bidcycle_id is not None]
+            in_cycle = set(Position.bid_cycles.through.objects.filter(position_id__in=position_ids).values_list("bidcycle_id", "position_id"))
+            fulfilling = set(CyclePosition.objects.filter(position_id__in=position_ids).filter(Bid.get_unavailable_status_filter()).values_list("bidcycle_id", "position_id"))
+            for p in page:
+                key = (p.latest_bidcycle_id, p.id)
+                p._prefetched_availability = (key in in_cycle, key in fulfilling)
+        return page
+
 
 class PositionWaiverListView(FieldLimitableSerializerMixin,
                              mixins.ListModelMixin,

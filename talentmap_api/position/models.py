@@ -116,7 +116,15 @@ class Position(StaticRepresentationModel):
         Evaluates if this position can accept new bids in it's latest bidcycle
         '''
         if self.latest_bidcycle:
-            available, reason = self.can_accept_new_bids(self.latest_bidcycle)
+            # Batched lookups from PositionListView.paginate_queryset: (in latest cycle, has fulfilling cycle position).
+            # The fulfilling case still runs can_accept_new_bids so its result and error path match the per-row check.
+            prefetched = getattr(self, "_prefetched_availability", None)
+            if prefetched is not None and not prefetched[0]:
+                available, reason = False, "Position not in specified bid cycle"
+            elif prefetched is not None and not prefetched[1]:
+                available, reason = True, ""
+            else:
+                available, reason = self.can_accept_new_bids(self.latest_bidcycle)
             return {
                 "availability": available,
                 "reason": reason,
