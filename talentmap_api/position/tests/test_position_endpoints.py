@@ -57,6 +57,38 @@ def test_position_list(client):
 
 @pytest.mark.django_db()
 @pytest.mark.usefixtures("test_position_endpoints_fixture")
+def test_position_list_availability_matches_per_position_check(client):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from talentmap_api.bidding.models import BidCycle
+    from talentmap_api.position.models import Position
+
+    positions = list(Position.objects.order_by("id"))
+    other_cycle = mommy.make('bidding.BidCycle', active=True)
+    Position.objects.filter(id=positions[0].id).update(latest_bidcycle=other_cycle)
+    Position.objects.filter(id=positions[1].id).update(latest_bidcycle=None)
+
+    with CaptureQueriesContext(connection) as small_page:
+        assert client.get('/api/v1/position/?limit=2').status_code == status.HTTP_200_OK
+    with CaptureQueriesContext(connection) as full_page:
+        response = client.get('/api/v1/position/')
+    assert len(full_page) == len(small_page)
+
+    availability = {p["id"]: p["availability"] for p in response.data["results"]}
+    assert availability[positions[0].id] == {"availability": False, "reason": "Position not in specified bid cycle"}
+    assert availability[positions[1].id] == {"availability": False, "reason": "This position is not in an available bid cycle"}
+    assert availability[positions[2].id] == {"availability": True, "reason": ""}
+    for position in Position.objects.filter(id__in=availability.keys()):
+        assert availability[position.id] == position.availability
+
+    BidCycle.positions.through.objects.filter(position_id=positions[2].id).delete()
+    response = client.get('/api/v1/position/')
+    availability = {p["id"]: p["availability"] for p in response.data["results"]}
+    assert availability[positions[2].id] == {"availability": False, "reason": "Position not in specified bid cycle"}
+
+
+@pytest.mark.django_db()
+@pytest.mark.usefixtures("test_position_endpoints_fixture")
 def test_position_filtering(client):
     response = client.get('/api/v1/position/?languages__language__name=German')
     assert response.status_code == status.HTTP_200_OK
